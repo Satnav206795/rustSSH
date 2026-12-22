@@ -1,43 +1,48 @@
-pub struct SshConnection {
-    host: String,
-    pass: String,
-    username: String,
-    port: u16,
-}
+use anyhow::Ok;
+use russh::client;
+use std::sync::Arc;
+use std::time::Duration;
 
-pub struct SshConnectionSettings {
-    host: String,
-    pass: String,
-    username: String,
-    port: u16,
-}
+pub static CONFIG: std::sync::LazyLock<Arc<client::Config>> =
+    std::sync::LazyLock::new(|| {
+        Arc::new(client::Config {
+            keepalive_interval: Some(Duration::from_secs(15)),
+            keepalive_max: 3,
+            ..Default::default()
+        })
+    });
 
+pub struct SshHandler;
 
-impl SshConnection {
-    pub fn new(settings: SshConnectionSettings) -> Self {
-        Self {
-            host: settings.host,
-            pass: settings.pass,
-            port: settings.port,
-            username: settings.username,
-        }
-    }
+impl russh::client::Handler for SshHandler {
+type Error = russh::Error;
 
-    pub fn print_settings(&self) {
-        println!("{}", self.host);
-        println!("{}", self.username);
-        println!("{}", self.pass);
-        println!("{}", self.port)
+    async fn check_server_key(
+        &mut self,
+        _server_public_key: &russh::keys::PublicKeyOrCertificate,
+    ) -> std::result::Result<bool, russh::Error> {
+        std::result::Result::Ok(true)
     }
 }
 
-impl SshConnectionSettings{
-    pub fn new(host: String, pass: String, username: String, port: u16) -> Self {
-        Self {
-            host: host,
-            pass: pass,
-            port: port,
-            username: username
-        }
+pub struct SshConnection<H: russh::client::Handler + 'static> {
+    pub host: String,
+    pub pass: String,
+    pub username: String,
+    pub port: u16,
+    pub session: Option<russh::client::Handle<H>>,
+}
+
+impl<H: russh::client::Handler> SshConnection<H>
+where
+H: russh::client::Handler,
+H::Error: std::error::Error + Send + Sync + 'static,
+{
+
+    pub async fn connect(&mut self, handler: H) -> anyhow::Result<()> {
+        let session = client::connect(CONFIG.clone(), (self.host.as_str(), self.port), handler).await?;
+
+        self.session = Some(session);
+        Ok(())
     }
 }
